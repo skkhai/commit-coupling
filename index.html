@@ -1,0 +1,84 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';form-action 'none'">
+<title>commit-coupling</title>
+<style>
+*{box-sizing:border-box}body{background:#111614;color:#eaf0e9;font:16px/1.5 system-ui;margin:0 auto;padding:3vw;max-width:1500px}header,nav{display:flex;gap:10px;flex-wrap:wrap;align-items:center}header{justify-content:space-between;padding-bottom:20px;border-bottom:1px solid #39453e}b,small,output{color:#c1f993;font:600 13px monospace;letter-spacing:.08em}main{display:grid;grid-template-columns:245px 1fr;gap:3vw;margin-top:26px}aside{min-width:0}#list{overflow:auto;max-height:68vh}button,input,textarea{color:inherit;background:#1d2521;border:1px solid #36463e;border-radius:8px;font:inherit;padding:10px 14px}button{cursor:pointer}button:hover{border-color:#b7ea92}#list button{width:100%;border:none;background:transparent;text-align:left;font-size:14px}#list button[aria-pressed=true],#run{background:#c1f993;color:#152015;font-weight:650}input{width:100%;margin-bottom:12px}h1{font-size:clamp(28px,4vw,56px);letter-spacing:-.05em;line-height:1.1;margin:10px 0}p{color:#c3cdc7;max-width:76ch}section{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0}textarea{margin-top:8px;width:100%;height:38vh;resize:vertical;background:#0c100e;font:14px/1.55 monospace}article,label{min-width:0}label{font-size:14px}output{display:block;margin-top:18px}#notice{color:#fbd6a0} @media(max-width:740px){main,section{grid-template-columns:1fr}#list{max-height:130px}textarea{height:26vh}}
+</style>
+<header><b>◩ &nbsp; AGENT PRESS</b><small>OFFLINE &nbsp; / &nbsp; MIT</small></header>
+<main><aside><input id="find" type="search" placeholder="Find a tool…" aria-label="Find a tool"><div id="list"></div></aside>
+<article><small id="group"></small><h1></h1><p id="desc"></p>
+<nav><button id="run">Run tool</button><button id="demo">Load example</button><button id="open">Open file</button><input type="file" hidden id="file"><button id="reset">Clear</button></nav>
+<section><label>Input · Paste text or drop a file<textarea id="src" spellcheck="false"></textarea></label><label>Output<textarea readonly id="out" spellcheck="false"></textarea></label></section>
+<nav><button id="copy">Copy output</button><button id="chain">Use output as input</button><button id="undo">Undo transfer</button></nav>
+<output aria-live="polite"></output><p id="notice" role="status"></p>
+<p>Review the output before sharing. Byte counts measure UTF-8 text. Model token counts vary. Your data stays in this tab.</p></article></main>
+<script>
+const tools = [
+  {
+    ...{
+      id: 'commit-coupling',
+      desc: 'Discover file pairs repeatedly changed together. Paste git log --format=COMMIT --name-only output. Shows pairs seen at least twice.',
+      input: 'COMMIT\na\nb\nCOMMIT\nb\na\nc',
+      group: 'Git',
+    },
+    fn: (s) => {
+      const m = new Map()
+      for (const chunk of s.split(/^COMMIT$/m)) {
+        const files = [...new Set(chunk.split('\n').filter(Boolean))].sort()
+        if (files.length > 250) throw Error('Limit each commit to 250 files')
+        files.forEach((a, i) => {
+          for (const b of files.slice(i + 1)) {
+            const k = a + ' ↔ ' + b
+            m.set(k, (m.get(k) || 0) + 1)
+          }
+        })
+      }
+      return [...m]
+        .filter(([, n]) => n >= 2)
+        .sort((a, b) => b[1] - a[1])
+        .map(([k, n]) => n + '× ' + k)
+        .join('\n')
+    },
+  },
+]
+
+const $=s=>document.querySelector(s),src=$('#src'),out=$('#out'),info=$('#notice')
+let current=tools[0],historyText=[],edited=false
+function clearResult(){out.value='';$('output').textContent='';info.textContent=''}
+function run(){
+ clearResult()
+ try{
+ const text=src.value.replaceAll('\r\n','\n')
+ if(!text)throw Error('Provide input or load an example.')
+ if(text.length>500000)throw Error('Use a smaller excerpt.')
+ out.value=current.fn(text)
+ const bytes=x=>new TextEncoder().encode(x).length
+ const a=bytes(text),b=bytes(out.value)
+ $('output').textContent=a+' B → '+b+' B  ·  '+Math.abs(a-b)+' bytes '+(a>=b?'removed':'added')
+ if(!out.value)info.textContent='No matching records. Check the example format.'
+ }catch(e){info.textContent=e.message}
+}
+function menu(){
+ const q=$('#find').value.toLowerCase()
+ $('#list').replaceChildren()
+ for(const t of tools.filter(x=>(x.id+' '+x.desc+' '+x.group).toLowerCase().includes(q))){
+ const b=document.createElement('button');b.textContent=t.id;b.setAttribute('aria-pressed',t===current);b.onclick=()=>choose(t);$('#list').append(b)
+ }
+}
+function choose(t){current=t;$('h1').textContent=t.id;$('#group').textContent=t.group;$('#desc').textContent=t.desc;menu();if(!edited)src.value=t.input;run()}
+src.oninput=()=>{edited=true;clearResult()}
+$('#run').onclick=run
+$('#find').oninput=menu
+$('#demo').onclick=()=>{edited=false;choose(current)}
+$('#reset').onclick=()=>{src.value='';historyText=[];src.oninput()}
+$('#copy').onclick=async()=>{if(!out.value)return;try{await navigator.clipboard.writeText(out.value);info.textContent='Copied'}catch{out.select();info.textContent='Use your copy shortcut.'}}
+$('#chain').onclick=()=>{if(!out.value)return;historyText.push(src.value);if(historyText.length>10)historyText.shift();src.value=out.value;src.oninput();info.textContent='Select the next tool.'}
+$('#undo').onclick=()=>{if(historyText.length){src.value=historyText.pop();src.oninput()}}
+async function load(f){if(!f)return;if(f.size>500000){info.textContent='Choose a file up to 500 KB.';return}src.value=await f.text();src.oninput();run()}
+$('#open').onclick=()=>$('#file').click()
+$('#file').onchange=e=>load(e.target.files[0])
+src.ondragover=e=>e.preventDefault()
+src.ondrop=e=>{e.preventDefault();load(e.dataTransfer.files[0])}
+if(tools.length===1){$('aside').hidden=true;$('main').style.gridTemplateColumns='1fr'}
+choose(current)
+</script></html>
